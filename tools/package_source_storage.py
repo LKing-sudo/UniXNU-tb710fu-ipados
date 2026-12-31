@@ -33,8 +33,13 @@ from verify_reporter_transform import verify_reporter_transform
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = json.loads((ROOT / 'upstream.lock.json').read_text())
-BASELINE = '15846226236b56bd3abb104ae57f45e23307f3ea52321fd03ed153fd2e4e0718'
-BASE_VBMETA = 'e4cffaf3414a2c22d6c129ed62ac382424f67da8a0dd62aa9ae0ccb73fec63de'
+# ZUXOS 1.5.04.414 (device HA2JA5NQ), dumped 2026-12-31: slot b pair
+# vendor_boot_b -> vbmeta_b (both testkey-signed, 23 descriptors).
+# The author's pairs below stay accepted as legacy baselines.
+BASELINE = '60fbae3a9759be69d253859c3d6f92657255b4dd3885b59c8175f46090801541'
+BASE_VBMETA = '60cadfecf34e8a985855548e9c4a20786d1eabef037c79e43ff3e89b613d09a9'
+LEGACY_BASELINE = '15846226236b56bd3abb104ae57f45e23307f3ea52321fd03ed153fd2e4e0718'
+LEGACY_VBMETA = 'e4cffaf3414a2c22d6c129ed62ac382424f67da8a0dd62aa9ae0ccb73fec63de'
 ROOTED_BASELINE = 'a07f25494968562b8d34a26bf3591b267956959a17850dff68d38e9f440790f2'
 ROOTED_VBMETA = '3fd43a5a7adc0275eb8d241b94f1c2520b6b630ae912c3eff4a3869d76228e04'
 ROOTED_KERNEL = '1601b0af6d31dffba85d7e18b7fdf683531f3c7e9fc3fb924701869120ebbccc'
@@ -88,7 +93,8 @@ def require(condition, message):
 
 
 def check_baseline_pair(vendor, vbmeta):
-    require((vendor, vbmeta) in ((BASELINE, BASE_VBMETA), (ROOTED_BASELINE, ROOTED_VBMETA)),
+    require((vendor, vbmeta) in ((BASELINE, BASE_VBMETA), (ROOTED_BASELINE, ROOTED_VBMETA),
+                                 (LEGACY_BASELINE, LEGACY_VBMETA)),
             'Require an exact reviewed signed vendor/vbmeta baseline pair')
 
 
