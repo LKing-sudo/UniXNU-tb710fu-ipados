@@ -27,6 +27,12 @@ SOURCE_IMAGE_BASELINES = {
     # Independently verified retained dual-live test bundle, run 44124706860.
     'a07f25494968562b8d34a26bf3591b267956959a17850dff68d38e9f440790f2':
         '3fd43a5a7adc0275eb8d241b94f1c2520b6b630ae912c3eff4a3869d76228e04',
+    # ZUXOS 1.5.04.414 (device HA2JA5NQ), dumped 2026-12-31:
+    # slot b pair vendor_boot_b -> vbmeta_b, and slot a stock pair vendor_boot_a -> vbmeta_a.
+    '60fbae3a9759be69d253859c3d6f92657255b4dd3885b59c8175f46090801541':
+        '60cadfecf34e8a985855548e9c4a20786d1eabef037c79e43ff3e89b613d09a9',
+    '5667a62358aba523ae2fbe560d3e0583047f15164803ddea9952a87a164c85b5':
+        '7826703af62c5fb4e44f6b4dd0913491b0e0cc86958a33cf6a8423d98621fc46',
 }
 
 
