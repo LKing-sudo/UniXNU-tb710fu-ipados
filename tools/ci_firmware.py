@@ -49,6 +49,10 @@ def main():
     parser.add_argument('--lzma', action='store_true',
                         help='apply the DarwinBoot LZMA kernel patch and build that loader variant')
     args = parser.parse_args()
+    # fork-local: plain build = combined UFS + LZMA firmware
+    if args.mode == 'build' and not (args.ufs or args.lzma):
+        args.ufs = True
+        args.lzma = True
     source, uefi = ROOT / '.work/UniXNU', ROOT / '.work/uefi-sheng'
     output = ROOT / '.work/firmware-artifacts'
     output.mkdir(parents=True, exist_ok=True)
