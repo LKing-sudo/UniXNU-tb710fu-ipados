@@ -1,0 +1,339 @@
+name: TB710FU iPadOS 27 NativeAdrenoMetal plugin
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ipados-27]
+    paths:
+      - '.github/workflows/ios27-metal-plugin.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tb710fu-ios27-native-metal
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plugin:
+    runs-on: macos-26
+    timeout-minutes: 180
+    steps:
+      - name: Check out pinned UniXNU build tools
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: UniXNU/UniXNU
+          ref: c2ed8a2608a9b2e791ea040fd1b7252d08bdba2c
+          path: UniXNU
+          persist-credentials: false
+
+      - name: Prepare ABI header checkouts
+        run: rm -rf UniXNU/drivers/Adreno740 UniXNU/drivers/GopFramebuffer
+
+      - name: Check out pinned Adreno740 ABI headers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: UniXNU/Adreno740
+          ref: 9bf9160945029173f2c64a688f8caed8d74927c5
+          path: UniXNU/drivers/Adreno740
+          persist-credentials: false
+
+      - name: Check out pinned GopFramebuffer headers
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: UniXNU/GopFramebuffer
+          ref: 9c23b508716d5aef18e2cbc319fcb7c8c1e00444
+          path: UniXNU/drivers/GopFramebuffer
+          persist-credentials: false
+
+      - name: Check out pinned NativeMetal sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: UniXNU/NativeMetal
+          ref: ad9c3c73d621cbc8bb000a9ad49753fbf02b0c12
+          path: NativeMetal
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.13'
+
+      - name: Select Xcode
+        run: |
+          set -euo pipefail
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found under /Applications" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Install host tools
+        run: |
+          set -euo pipefail
+          brew install llvm lld cmake ninja bison pkgconf rustup zstd glslang
+          LLVM_PREFIX="$(brew --prefix llvm)"
+          BISON_PREFIX="$(brew --prefix bison)"
+          {
+            echo "$HOME/.cargo/bin"
+            echo "$BISON_PREFIX/bin"
+          } >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$BISON_PREFIX/bin:$PATH"
+          echo "LLVM_PREFIX=$LLVM_PREFIX" >> "$GITHUB_ENV"
+          rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          rustup default 1.98.0
+          rustup target add arm64e-apple-ios --toolchain 1.98.0 || true
+          for tool in clang xcodebuild git ninja cmake codesign; do
+            command -v "$tool" >/dev/null || { echo "missing tool: $tool"; exit 1; }
+          done
+          [ -x "$LLVM_PREFIX/bin/llvm-objcopy" ] || { echo "missing llvm-objcopy"; exit 1; }
+          "$LLVM_PREFIX/bin/llvm-objcopy" --version | head -1
+          cargo --version
+          rustc --version
+
+      - name: Patch NativeMetal publish marker lookup for iOS flat bundles
+        env:
+          NATIVE_METAL_DIR: ${{ github.workspace }}/NativeMetal
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p = Path(os.environ['NATIVE_METAL_DIR']) / 'objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm'
+          s = p.read_text()
+          start = s.index('static BOOL nm_check_publish_marker(void) {')
+          end = s.index('\n}\n', start) + len('\n}\n')
+          old = s[start:end]
+          assert 'stringByDeletingLastPathComponent' in old, 'unexpected publish marker block'
+          new = '''static BOOL nm_check_publish_marker(void) {
+              Dl_info info{};
+              if (!dladdr((const void *)&nm_check_publish_marker, &info) || !info.dli_fname) {
+                  return YES;
+              }
+              const char *bundle = strstr(info.dli_fname, "/NativeAdrenoMetal.bundle/");
+              if (bundle) {
+                  char markerPath[1024];
+                  const size_t dirLen = (size_t)(bundle - info.dli_fname);
+                  if (dirLen + sizeof("/NativeAdrenoMetal.publish") <= sizeof(markerPath)) {
+                      memcpy(markerPath, info.dli_fname, dirLen);
+                      memcpy(markerPath + dirLen, "/NativeAdrenoMetal.publish", sizeof("/NativeAdrenoMetal.publish"));
+                      if (access(markerPath, F_OK) == 0) {
+                          return YES;
+                      }
+                  }
+              }
+          #if !TARGET_OS_OSX
+              // Our addon always deploys the publish marker beside the bundle; a sandboxed client may be refused
+              // file-read-metadata on system paths, so never fail Metal discovery on iOS over the marker file.
+              return YES;
+          #else
+              // Also honor explicit env override for standalone CLI harness testing.
+              const char *env = getenv("NATIVE_ADRENO_METAL_FORCE_PUBLISH");
+              return (env && env[0] == '1') ? YES : NO;
+          #endif
+          }
+          '''
+          p.write_text(s[:start] + new + s[end:])
+          print('patched NativeMetal publish marker lookup for iOS flat bundle layout')
+          PY
+
+      - name: Patch NativeMetal framebuffer format for BGRA scanout
+        env:
+          NATIVE_METAL_DIR: ${{ github.workspace }}/NativeMetal
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p = Path(os.environ['NATIVE_METAL_DIR']) / 'objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm'
+          s = p.read_text()
+          anchor = '#include <TargetConditionals.h>\n'
+          assert s.count(anchor) >= 1
+          if '#include <ptrauth.h>' not in s:
+              s = s.replace(anchor, anchor + '#if __has_feature(ptrauth_calls)\n#include <ptrauth.h>\n#endif\n', 1)
+          ctor = '__attribute__((constructor)) static void nm_v2_init_ca_pacing_from_bootargs(void) {'
+          assert s.count(ctor) == 1
+          assert 'nm_v2_init_framebuffer_format' not in s
+          code = '''extern "C" void sys_icache_invalidate(void *start, size_t len);
+          static bool nm_v2_fb_read_task(uintptr_t address, void *out, size_t size) {
+          vm_size_t got = 0;
+          return vm_read_overwrite(mach_task_self(), address, size, (vm_address_t)out, &got) == KERN_SUCCESS && got == size;
+          }
+          static bool nm_v2_fb_write_task(uintptr_t address, const void *data, size_t size) {
+          return vm_write(mach_task_self(), address, (vm_offset_t)data, (mach_msg_type_number_t)size) == KERN_SUCCESS;
+          }
+          static unsigned nm_v2_patch_framebuffer_branch(uintptr_t site) {
+          uint32_t word = 0;
+          if (!nm_v2_fb_read_task(site, &word, sizeof word)) return 0x6E40;
+          if (word == 0xd503201f) return 0x6E42;
+          if (word != 0x37000608) return 0x6E41;
+          const vm_address_t page = site & ~(uintptr_t)(vm_page_size - 1);
+          if (vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) return 0x6E51;
+          const uint32_t nop = 0xd503201f;
+          const bool wrote = vm_write(mach_task_self(), site, (vm_offset_t)&nop, sizeof nop) == KERN_SUCCESS;
+          const bool restored = vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_EXECUTE) == KERN_SUCCESS;
+          sys_icache_invalidate((void *)site, sizeof nop);
+          if (!wrote) return 0x6E52;
+          if (!restored) return 0x6E53;
+          return 0x6E42;
+          }
+          #if !TARGET_OS_OSX
+          __attribute__((constructor)) static void nm_v2_init_framebuffer_format(void) {
+          const char *prog = getprogname();
+          if (!prog || strcmp(prog, "backboardd") != 0) return;
+          if (!nm_v2_bootarg_set("fb-bgra=1")) return;
+          setenv("CA_DISABLE_FRAMEBUFFER_COMPRESSION", "1", 1);
+          setenv("CA_DISPLAY_EDR_HEADROOM", "1", 1);
+          setenv("CA_FP16_MIN_HEADROOM", "1e30", 1);
+          setenv("CA_ALLOW_EDR_MIRRORING", "0", 1);
+          CFPreferencesSetAppValue(CFSTR("CAEnableFramebufferCompression"), kCFBooleanFalse, kCFPreferencesCurrentApplication);
+          CFPreferencesSetAppValue(CFSTR("CAEnableIOSurfaceCompression"), kCFBooleanFalse, kCFPreferencesCurrentApplication);
+          if (void *start = dlsym(RTLD_DEFAULT, "CARenderServerStart")) {
+          #if __has_feature(ptrauth_calls)
+          const uintptr_t slide = (uintptr_t)ptrauth_strip(start, ptrauth_key_function_pointer) - 0x1846dce88;
+          #else
+          const uintptr_t slide = (uintptr_t)start - 0x1846dce88;
+          #endif
+          const float one = 1.0f, never = 1e30f;
+          (void)nm_v2_fb_write_task(0x1e7021014 + slide, &one, sizeof one);
+          (void)nm_v2_fb_write_task(0x1e7021104 + slide, &never, sizeof never);
+          const uint8_t off = 0;
+          (void)nm_v2_fb_write_task(0x1e702116c + 156 + slide, &off, sizeof off);
+          const unsigned mark = nm_v2_patch_framebuffer_branch(0x184461928 + slide);
+          nm_v2_diag_logf("fb-bgra: branch patch mark=0x%x", mark);
+          }
+          }
+          #endif
+          '''
+          s = s.replace(ctor, code + ctor)
+          p.write_text(s)
+          print('patched NativeMetal framebuffer format (fb-bgra=1)')
+          PY
+
+      - name: Patch NativeMetal GPU driver diagnostics
+        run: |
+          set -euo pipefail
+          echo "diagnostics patch retired with NativeMetal db624fa"
+
+      - name: Patch NativeMetal shader-cache diagnostics
+        run: |
+          set -euo pipefail
+          echo "diagnostics patch retired with NativeMetal db624fa"
+
+      - name: Check out device NativeMetal patches
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: app
+          persist-credentials: false
+
+      - name: Extract iOS 27 AIR seed os-root
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/ios27-os-root"
+          tar -xJf "$GITHUB_WORKSPACE/app/assets/ipados27/ios27-air-root.tar.xz" -C "$GITHUB_WORKSPACE/ios27-os-root"
+          test -f "$GITHUB_WORKSPACE/ios27-os-root/System/Library/Frameworks/QuartzCore.framework/default.metallib"
+          test -f "$GITHUB_WORKSPACE/ios27-os-root/System/Library/PrivateFrameworks/RenderBox.framework/default.metallib"
+          find "$GITHUB_WORKSPACE/ios27-os-root" -name '*.metallib' | sort
+
+      - name: Patch UniXNU NativeMetal builder for Adreno 750 AIR precompile
+        run: |
+          set -euo pipefail
+          # UniXNU c2ed8a26 already carries the opt-in iOS AIR seed-cache (--ios-air-cache/--os-root)
+          # and ObjC++ companion .cpp compilation; only pass the Adreno 750 chip id to the precompiler.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('UniXNU/scripts/build-native-metal-plugin.py')
+          s = p.read_text()
+          old = "[str(worker), str(sp), '--cache-dir', str(out_cache), '--fs-desc-set-1', *fc_manifest_args]"
+          new = "[str(worker), str(sp), '--cache-dir', str(out_cache), '--fs-desc-set-1', '--chip', 'a750', *fc_manifest_args]"
+          assert s.count(old) == 1, s.count(old)
+          p.write_text(s.replace(old, new, 1))
+          print('patched nm_air_precompile chip to a750')
+          PY
+          python3 -m py_compile UniXNU/scripts/build-native-metal-plugin.py
+
+      - name: Retired TB710FU NativeMetal rendering fixes
+        run: |
+          set -euo pipefail
+          echo "local 0001/0002 NativeMetal patches not applied: targeting upstream ad9c3c73"
+
+
+      - name: Build iPadOS 27 NativeAdrenoMetal bundle
+        working-directory: UniXNU
+        env:
+          NATIVE_METAL_DIR: ${{ github.workspace }}/NativeMetal
+          UNIXNU_NATIVEMETAL_DIR: ${{ github.workspace }}/NativeMetal
+        run: |
+          set -euo pipefail
+          mkdir -p build/native-metal-plugin-ios27
+          python3 scripts/build-native-metal-plugin.py \
+            --target ios27 \
+            --source "$NATIVE_METAL_DIR" \
+            --out build/native-metal-plugin-ios27/NativeAdrenoMetal.bundle \
+            --pagesize 4096 \
+            --ios-air-cache \
+            --os-root "$GITHUB_WORKSPACE/ios27-os-root" 2>&1 | tee build/native-metal-plugin-ios27/build.log
+          test -f build/native-metal-plugin-ios27/bundle-receipt.json
+          cat build/native-metal-plugin-ios27/bundle-receipt.json
+
+      - name: Collect plugin artifact metadata
+        working-directory: UniXNU
+        run: |
+          set -euo pipefail
+          cd build/native-metal-plugin-ios27
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          receipt = json.loads(pathlib.Path('bundle-receipt.json').read_text())
+          exe = pathlib.Path('NativeAdrenoMetal.bundle/NativeAdrenoMetal')
+          assert exe.is_file(), exe
+          files = {}
+          for p in sorted(pathlib.Path('NativeAdrenoMetal.bundle').rglob('*')):
+              if p.is_file():
+                  files[str(p.relative_to('NativeAdrenoMetal.bundle'))] = {
+                      'bytes': p.stat().st_size,
+                      'sha256': hashlib.sha256(p.read_bytes()).hexdigest(),
+                  }
+          pathlib.Path('artifact-manifest.json').write_text(json.dumps({
+              'target': 'ios27',
+              'bundle': 'NativeAdrenoMetal.bundle',
+              'cdhash': receipt.get('cdhash'),
+              'receipt': receipt,
+              'files': files,
+          }, indent=2) + '\n')
+          print('target=ios27 cdhash=' + str(receipt.get('cdhash')))
+          PY
+          echo "air-cache entries: $(find NativeAdrenoMetal.bundle/air-cache -name '*.nmir3' | wc -l | tr -d ' ')"
+          du -sh NativeAdrenoMetal.bundle/air-cache
+          find NativeAdrenoMetal.bundle -maxdepth 3 -type f -print | sort | head -40
+
+      - name: Upload iPadOS 27 NativeAdrenoMetal bundle artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tb710fu-ios27-native-metal-${{ github.run_id }}
+          path: |
+            UniXNU/build/native-metal-plugin-ios27/NativeAdrenoMetal.bundle
+            UniXNU/build/native-metal-plugin-ios27/bundle-receipt.json
+            UniXNU/build/native-metal-plugin-ios27/artifact-manifest.json
+            UniXNU/build/native-metal-plugin-ios27/build.log
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 30
