@@ -67,7 +67,12 @@ static stage_u64 stagePanGet(void)
 
 static void stagePanSet(stage_u64 value)
 {
-	__builtin_arm_wsr("pan", (unsigned long)value);
+	/* __builtin_arm_wsr requires a constant integer; PAN is a single bit. */
+	if (value != 0) {
+		__builtin_arm_wsr("pan", 1);
+	} else {
+		__builtin_arm_wsr("pan", 0);
+	}
 }
 
 static stage_u64 stageIrqSave(void)
