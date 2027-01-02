@@ -39,6 +39,7 @@ BACKBOARDD_SHA256 = 'fbba7fd2925990dd859b24629ecab5cdbf6f2fac8c1c357ec0f9e412ded
 BACKLIGHT_MODE_SHA256 = '00a06d5d9d7ff1420095bc214e396a3f905755388a9f19f00e9d62d433145e86'
 AUTOLOCK_PREFS_SHA256 = '117ad2d97e6ff8eab43a9825b30650e76dd9edc12d793a1edf21a20e1e1a1a39'
 MEDIA_SERVER_SHA256 = '0ab85128c0e3b67cf75dd1cfb7dfe0b43a7ade3b610abce617b53f5428a6bce0'
+APPINBOX_SHA256 = '4e0f24afc0b88656953eb63f85da759c621fc65a49dd184ee1e7d8fa91172020'
 BACKLIGHT_DYLIB = '/usr/lib/UniXNUBacklightMode.dylib'
 
 
@@ -288,6 +289,18 @@ def build_backlight_mode(inputs, work, out, pagesize):
          '--digest-algorithm', 'sha256', '--identifier', 'org.unixnu.mediaserve', server])
     run(['codesign', '--verify', '--strict', server])
 
+    # App inbox daemon: installs IPAs staged in the addon inbox or announced by a
+    # small GitHub job file, through AppSync's /usr/libexec/unixnu-appinst.
+    if sha(inputs / 'AppInbox.m') != APPINBOX_SHA256:
+        raise SystemExit('vendored AppInbox.m hash mismatch')
+    inbox = out / 'wifi-bin/unixnu-appinbox'
+    run(['xcrun', 'clang', '-target', 'arm64e-apple-ios27.0', '-isysroot', sdk, '-fobjc-arc', '-O2',
+         '-Wall', '-Wextra', '-framework', 'Foundation', inputs / 'AppInbox.m', '-o', inbox])
+    inbox.chmod(0o755)
+    run(['codesign', '--force', '--sign', '-', '--pagesize', str(pagesize),
+         '--digest-algorithm', 'sha256', '--identifier', 'org.unixnu.appinbox', inbox])
+    run(['codesign', '--verify', '--strict', inbox])
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -306,7 +319,7 @@ def main():
     out.mkdir(parents=True)
     runtime = load_runtime_builder(args.unixnu)
 
-    for required in ('bluetoothd', 'backboardd', 'BacklightMode.m', 'AutoLockPrefs.m', 'MediaServer.c', 'launchd.plist',
+    for required in ('bluetoothd', 'backboardd', 'BacklightMode.m', 'AutoLockPrefs.m', 'MediaServer.c', 'AppInbox.m', 'launchd.plist',
                      'foreground_user_endpoints.plist', 'wpa_supplicant-2.12.tar.gz',
                      'aw88461_tb710fu.bin', 'vpu33_4v.mbn'):
         if not (inputs / required).is_file():
@@ -409,6 +422,15 @@ def main():
             'StandardErrorPath': '/private/var/log/unixnu-media.log',
         }
         (daemons / 'org.unixnu.mediaserve.plist').write_bytes(plistlib.dumps(media_job))
+        inbox_job = {
+            'Label': 'org.unixnu.appinbox',
+            'ProgramArguments': ['/usr/libexec/unixnu-appinbox'],
+            'RunAtLoad': True, 'KeepAlive': True, 'ThrottleInterval': 5,
+            'UserName': 'root', 'ProcessType': 'Interactive',
+            'StandardOutPath': '/private/var/log/unixnu-appinbox.log',
+            'StandardErrorPath': '/private/var/log/unixnu-appinbox.log',
+        }
+        (daemons / 'org.unixnu.appinbox.plist').write_bytes(plistlib.dumps(inbox_job))
         cache = out / 'xpc/launchd.plist'
         merge = runtime.merge_launchd_cache(inputs / 'launchd.plist', daemons, cache,
                                             job_overrides=bt_report['launchd_job_overrides'])
@@ -426,6 +448,7 @@ def main():
             'wifi-bin/backboardd': cdhash(out / 'wifi-bin/backboardd'),
             'wifi-bin/unixnu-autolock': cdhash(out / 'wifi-bin/unixnu-autolock'),
             'wifi-bin/unixnu-mediaserve': cdhash(out / 'wifi-bin/unixnu-mediaserve'),
+            'wifi-bin/unixnu-appinbox': cdhash(out / 'wifi-bin/unixnu-appinbox'),
             'wifi-bin/unixnu-anisetted': cdhash(out / 'wifi-bin/unixnu-anisetted'),
             'wifi-bin/unixnu-wpa_supplicant': cdhash(out / 'wifi-bin/unixnu-wpa_supplicant'),
             'audio/Tb710fuAudio.driver/Tb710fuAudio': cdhash(out / 'audio/Tb710fuAudio.driver/Tb710fuAudio'),
