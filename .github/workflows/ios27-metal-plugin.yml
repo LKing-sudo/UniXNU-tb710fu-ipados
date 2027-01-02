@@ -32,7 +32,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: UniXNU/UniXNU
-          ref: 81fed11fdad7657ce9853b96a91d421583a296bb
+          ref: c2ed8a2608a9b2e791ea040fd1b7252d08bdba2c
           path: UniXNU
           persist-credentials: false
 
@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: UniXNU/Adreno740
-          ref: 0bd6c5e4528833401bd635224862c3f111587866
+          ref: 9bf9160945029173f2c64a688f8caed8d74927c5
           path: UniXNU/drivers/Adreno740
           persist-credentials: false
 
@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: UniXNU/GopFramebuffer
-          ref: 46de784793bef981aa94b00751e13c836bb9811a
+          ref: 9c23b508716d5aef18e2cbc319fcb7c8c1e00444
           path: UniXNU/drivers/GopFramebuffer
           persist-credentials: false
 
@@ -59,7 +59,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: UniXNU/NativeMetal
-          ref: 7b8620cbd28a257d87d67d1ce3298dd4ad7f8911
+          ref: ad9c3c73d621cbc8bb000a9ad49753fbf02b0c12
           path: NativeMetal
           persist-credentials: false
 
@@ -253,45 +253,28 @@ jobs:
           test -f "$GITHUB_WORKSPACE/ios27-os-root/System/Library/PrivateFrameworks/RenderBox.framework/default.metallib"
           find "$GITHUB_WORKSPACE/ios27-os-root" -name '*.metallib' | sort
 
-      - name: Patch UniXNU NativeMetal builder for iOS 27 AIR seed cache
+      - name: Patch UniXNU NativeMetal builder for Adreno 750 AIR precompile
         run: |
           set -euo pipefail
-          # Keep the pinned 81fed11 builder/Mesa compiler (the 0531d41 bump also pulled in default-on
-          # Mesa IR3 optimization patches that regressed Settings icons/hang on A750), and add only the
-          # opt-in iOS AIR seed-cache feature plus the correct Adreno 750 chip id for precompilation.
-          git -C UniXNU apply "$GITHUB_WORKSPACE/app/scripts/ios27-air-cache/0001-unixnu-build-script-ios-air-cache.patch"
+          # UniXNU c2ed8a26 already carries the opt-in iOS AIR seed-cache (--ios-air-cache/--os-root)
+          # and ObjC++ companion .cpp compilation; only pass the Adreno 750 chip id to the precompiler.
           python3 - <<'PY'
           from pathlib import Path
           p = Path('UniXNU/scripts/build-native-metal-plugin.py')
           s = p.read_text()
-          old = "[str(worker), str(sp), '--cache-dir', str(out_cache), '--fs-desc-set-1']"
-          new = "[str(worker), str(sp), '--cache-dir', str(out_cache), '--fs-desc-set-1', '--chip', 'a750']"
+          old = "[str(worker), str(sp), '--cache-dir', str(out_cache), '--fs-desc-set-1', *fc_manifest_args]"
+          new = "[str(worker), str(sp), '--cache-dir', str(out_cache), '--fs-desc-set-1', '--chip', 'a750', *fc_manifest_args]"
           assert s.count(old) == 1, s.count(old)
           p.write_text(s.replace(old, new, 1))
           print('patched nm_air_precompile chip to a750')
           PY
           python3 -m py_compile UniXNU/scripts/build-native-metal-plugin.py
 
-      - name: Apply TB710FU NativeMetal rendering fixes
-        env:
-          NATIVE_METAL_DIR: ${{ github.workspace }}/NativeMetal
+      - name: Retired TB710FU NativeMetal rendering fixes
         run: |
           set -euo pipefail
-          for patch in "$GITHUB_WORKSPACE"/app/scripts/native-metal-ios27/*.patch; do
-            echo "applying $(basename "$patch")"
-            git -C "$NATIVE_METAL_DIR" apply "$patch"
-          done
+          echo "local 0001/0002 NativeMetal patches not applied: targeting upstream ad9c3c73"
 
-      - name: Precompile TB710FU YCbCr conversion shader
-        env:
-          NATIVE_METAL_DIR: ${{ github.workspace }}/NativeMetal
-        run: |
-          set -euo pipefail
-          cd "$NATIVE_METAL_DIR/objc/NativeAdrenoMetalV2"
-          xcrun -sdk iphoneos metal -c "$GITHUB_WORKSPACE/app/scripts/native-metal-ios27/ycbcr_convert.metal" -o ycbcr_convert.air -mios-version-min=17.0
-          xcrun -sdk iphoneos metallib ycbcr_convert.air -o ycbcr_convert.metallib
-          python3 "$GITHUB_WORKSPACE/app/scripts/native-metal-ios27/make_ycbcr_blob.py" ycbcr_convert.metallib ycbcr_convert_blob.h
-          test -s ycbcr_convert_blob.h
 
       - name: Build iPadOS 27 NativeAdrenoMetal bundle
         working-directory: UniXNU
