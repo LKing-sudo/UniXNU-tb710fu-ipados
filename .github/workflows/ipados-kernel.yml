@@ -118,7 +118,7 @@ jobs:
       - name: Install host tools
         run: |
           set -euo pipefail
-          brew install llvm lld mtools dtc
+          brew install llvm lld mtools dtc blacktop/tap/ipsw
           if ! command -v unifdef >/dev/null; then
             brew install unifdef
             echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
@@ -234,6 +234,34 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/ci_kernel.py prelink
+      - name: Free kernel build intermediates
+        if: inputs.stage == 'prelink'
+        run: |
+          set -euo pipefail
+          work=$(cat .work/resolved-work.txt)
+          rm -rf "$work/tree/build/xnu" "$work/tree/.cache/xnu-work" "$work/tree/.cache/fakeroot" "$work/tree/.cache/sources"
+          df -h .
+      - name: Restore AppSync signer cache
+        if: inputs.stage == 'prelink'
+        continue-on-error: true
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .work/UniXNU/.cache/appsync-signer
+          key: appsync-signer-${{ runner.os }}-v1-${{ hashFiles('.work/UniXNU/scripts/appsync/signer-sources.json', '.work/UniXNU/scripts/appsync/signer.py', '.work/UniXNU/scripts/appsync/ldid-adhoc.patch', '.work/UniXNU/scripts/appsync/ldid-library.cpp') }}
+      - name: Build iPadOS 27 AppSync runtime
+        if: inputs.stage == 'prelink'
+        run: |
+          set -euo pipefail
+          python3 tools/build-ipados27-appsync.py \
+            --unixnu .work/UniXNU \
+            --out .work/artifacts/userland
+      - name: Save AppSync signer cache
+        if: success() && inputs.stage == 'prelink'
+        continue-on-error: true
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: .work/UniXNU/.cache/appsync-signer
+          key: appsync-signer-${{ runner.os }}-v1-${{ hashFiles('.work/UniXNU/scripts/appsync/signer-sources.json', '.work/UniXNU/scripts/appsync/signer.py', '.work/UniXNU/scripts/appsync/ldid-adhoc.patch', '.work/UniXNU/scripts/appsync/ldid-library.cpp') }}
       - name: Verify fileset with DarwinBoot parser and compress LZMA_ALONE kernel
         if: inputs.stage == 'prelink'
         run: |
