@@ -225,7 +225,8 @@ OSDefineOperatorMethods(IOBlockStorageDevice)
         osx = output / 'macos-target.h'
         osx.write_text('#include <TargetConditionals.h>\n#undef TARGET_OS_OSX\n#define TARGET_OS_OSX 1\n')
         flags.extend(['-include', str(osx)])
-    patches = (*adapter.PATCHES, ROOT / 'patches/ufs/0003-minimal-source-runtime.patch')
+    patches = (*adapter.PATCHES, ROOT / 'patches/ufs/0003-minimal-source-runtime.patch',
+               ROOT / 'patches/ufs/0013-tb710fu-stage-marks.patch')
     objcopy = shutil.which('llvm-objcopy') or '/opt/homebrew/opt/llvm/bin/llvm-objcopy'
     objects, inputs, deferred = [], {}, {}
     with tempfile.TemporaryDirectory(prefix='tb710fu-source-storage-') as temporary:
