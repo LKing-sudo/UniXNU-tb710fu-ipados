@@ -12,7 +12,7 @@ import zlib
 
 ROOT = pathlib.Path(os.environ.get('TB710FU_ROOT', pathlib.Path(__file__).resolve().parents[4]))
 TRUST_TOOL = ROOT / 'repo/UniXNU/scripts/trust-append-module.py'
-PREFIXES = ('xpc/', 'wifi-bin/', 'bluetooth-bin/', 'bluetooth-lib/', 'audio/', 'firmware/', 'media/')
+PREFIXES = ('xpc/', 'wifi-bin/', 'bluetooth-bin/', 'bluetooth-lib/', 'audio/', 'firmware/', 'media/', 'appsync/', 'appsync-inbox/')
 ADDON_RENAMES = {
     'firmware/aw88461_tb710fu.bin': 'EFI/UniXNU/firmware/Adsp/aw88461_tb710fu.bin',
     'firmware/vpu33_4v.mbn': 'EFI/UniXNU/firmware/Video/vpu33_4v.mbn',
@@ -23,6 +23,7 @@ EXECUTABLES = {
     'wifi-bin/unixnu-autolock',
     'wifi-bin/unixnu-mediaserve',
     'wifi-bin/unixnu-anisetted',
+    'wifi-bin/unixnu-appinbox',
     'bluetooth-lib/UniXNUBacklightMode.dylib',
     'bluetooth-lib/libunixnu_ios_auth_compat.dylib',
     'bluetooth-bin/BlueTool',
@@ -43,6 +44,14 @@ EXPECTED_CDHASHES = {
     'wifi-bin/unixnu-wpa_supplicant',
     'audio/Tb710fuAudio.driver/Tb710fuAudio',
     'xpc/launchd.plist',
+    'wifi-bin/unixnu-appinbox',
+    'appsync/lib/UniXNUAppSync.dylib',
+    'appsync/lib/libunixnu-ldid.dylib',
+    'appsync/libexec/unixnu-appinst',
+    'appsync/libexec/installd',
+    'appsync/libexec/backboardd',
+    'appsync/helper/com.apple.MobileInstallationHelperService',
+    'appsync/coreservices/SpringBoard.app/SpringBoard',
 }
 
 
@@ -92,7 +101,7 @@ def main():
     manifest = json.loads((userland / 'manifest.json').read_text())
     assert set(manifest['cdhashes']) == EXPECTED_CDHASHES, sorted(manifest['cdhashes'])
     hashes = list(manifest['cdhashes'].values())
-    assert len(hashes) == 12 and all(len(h) == 40 for h in hashes), hashes
+    assert len(hashes) == len(EXPECTED_CDHASHES) and all(len(h) == 40 for h in hashes), hashes
 
     old = read_addon(args.addon)
     replaced = set(ADDON_RENAMES.values())
@@ -100,13 +109,14 @@ def main():
     removed = [n for n, _, _ in old if n.startswith(PREFIXES) or n in replaced]
     files = list(kept)
     for relative in sorted(p.relative_to(userland).as_posix() for p in userland.rglob('*') if p.is_file()):
-        if relative == 'manifest.json':
+        if relative in ('manifest.json', 'appsync-service.json'):
             continue
         body = (userland / relative).read_bytes()
         expected = manifest['files'].get(relative)
         assert expected and expected['sha256'] == hashlib.sha256(body).hexdigest(), relative
         name = ADDON_RENAMES.get(relative, relative)
-        files.append((name, 0o755 if relative in EXECUTABLES else 0o644, body))
+        executable = relative in EXECUTABLES or (relative in manifest['cdhashes'] and relative != 'xpc/launchd.plist')
+        files.append((name, 0o755 if executable else 0o644, body))
     write_addon(args.out_addon, files)
     check = read_addon(args.out_addon)
     assert [x[0] for x in check] == [x[0] for x in files]
