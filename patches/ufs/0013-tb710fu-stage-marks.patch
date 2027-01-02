@@ -138,15 +138,19 @@ diff --git a/NativeUfs.cpp b/NativeUfs.cpp
        return true;
      }
      if (gHost.poisoned) break;
-@@ -2437,6 +2461,7 @@
+@@ -2437,7 +2461,10 @@
      return true;
    }
    if (rootMode && !probe) {
+-    return startRoot (provider);
 +    TB710FU_UFS_MARK("UFS start enter");
-     return startRoot (provider);
++    bool rootOk = startRoot (provider);
++    TB710FU_UFS_MARK(rootOk ? "UFS start ret ok" : "UFS start ret fail");
++    return rootOk;
    }
    return false;
-@@ -2446,12 +2471,14 @@
+ }
+@@ -2446,12 +2473,14 @@
  bool NativeUfs::startRoot (IOService *provider)
  {
    const char *why = "";
@@ -161,7 +165,7 @@ diff --git a/NativeUfs.cpp b/NativeUfs.cpp
    native_ufs_root_step = 2;
    RootLayout *layout = static_cast<RootLayout *> (IOMalloc (sizeof (RootLayout)));
    if (!layout || !findRootLayout (layout, &why)) {
-@@ -2482,14 +2509,18 @@
+@@ -2482,14 +2511,18 @@
    }
    unsigned rootDelayMs = 1000;
    PE_parse_boot_argn ("native-ufs-root-delay", &rootDelayMs, sizeof (rootDelayMs));
@@ -180,7 +184,81 @@ diff --git a/NativeUfs.cpp b/NativeUfs.cpp
    // Prepare all windows or publish none. Diagnostics never decide policy.
    gPending = 0;
    gPendingProvider = this;
-@@ -2544,7 +2575,9 @@
+@@ -2497,6 +2530,7 @@
+     NativeUfs *owner;
+     RootLayout *layout;
+     bool prepare (unsigned index) {
++      TB710FU_UFS_MARK("UFS prep enter");
+       gRootDiagnostic.stage = "root window allocation/configuration";
+       gRootDiagnostic.publicationPhase = static_cast<unsigned> (UfsRootPhase::Prepare);
+       gRootDiagnostic.publicationWindow = index;
+@@ -2506,58 +2540,91 @@
+       gPendingAttached[index] = false;
+       gPendingUuid[index][0] = 0;
+       uint64_t absolute = layout->userdataFirst * 4096ULL + layout->window[index].offset;
+-      if (!device || !device->init (static_cast<OSDictionary *> (nullptr)) ||
+-          !device->configure (layout->window[index].name, absolute, layout->window[index].size)) return false;
++      if (!device || !device->init (static_cast<OSDictionary *> (nullptr))) {
++        TB710FU_UFS_MARK("UFS prep alloc fail");
++        return false;
++      }
++      TB710FU_UFS_MARK("UFS prep init ok");
++      if (!device->configure (layout->window[index].name, absolute, layout->window[index].size)) {
++        TB710FU_UFS_MARK("UFS prep cfg fail");
++        return false;
++      }
++      TB710FU_UFS_MARK("UFS prep cfg ok");
+       gRootDiagnostic.stage = "root window attachment";
+-      if (!device->attach (owner)) return false;
++      if (!device->attach (owner)) {
++        TB710FU_UFS_MARK("UFS prep attach fail");
++        return false;
++      }
++      TB710FU_UFS_MARK("UFS prep attach ok");
+       gPendingAttached[index] = true;
+       ++gPending;
+       gRootDiagnostic.prepared = gPending;
+       return true;
+     }
+     bool validate () {
++      TB710FU_UFS_MARK("UFS validate enter");
+       gRootDiagnostic.stage = "signed window identities";
+       gRootDiagnostic.publicationPhase = static_cast<unsigned> (UfsRootPhase::Identity);
+ #if defined(NATIVE_VERIFIED_BLOCK) && NATIVE_VERIFIED_BLOCK
+       for (unsigned i = 0; i < gPending; ++i) {
+         gRootDiagnostic.publicationWindow = i;
+-        if (!gPendingDevice[i]->signedVolumeUuid (gPendingUuid[i])) return false;
+-        for (unsigned j = 0; j < i; ++j) if (!strcmp (gPendingUuid[i], gPendingUuid[j])) return false;
++        if (!gPendingDevice[i]->signedVolumeUuid (gPendingUuid[i])) {
++          TB710FU_UFS_MARK("UFS validate uuid fail");
++          return false;
++        }
++        for (unsigned j = 0; j < i; ++j) if (!strcmp (gPendingUuid[i], gPendingUuid[j])) {
++          TB710FU_UFS_MARK("UFS validate dup fail");
++          return false;
++        }
+       }
++      TB710FU_UFS_MARK("UFS validate ok");
+       return true;
+ #else
+       return false; // Root publication requires owner verification in every build.
+ #endif
+     }
+     bool schedule () {
++      TB710FU_UFS_MARK("UFS sched enter");
+       gRootDiagnostic.stage = "root publisher thread";
+       gRootDiagnostic.publicationPhase = static_cast<unsigned> (UfsRootPhase::Schedule);
+       gRootDiagnostic.publicationWindow = 0xffffffff;
+       thread_t thread = nullptr;
+       owner->retain ();
+       if (kernel_thread_start (publishThread, nullptr, &thread) != KERN_SUCCESS) {
++        TB710FU_UFS_MARK("UFS sched fail");
+         owner->release ();
+         return false;
+       }
+       thread_deallocate (thread);
++      TB710FU_UFS_MARK("UFS sched ok");
+       return true;
      }
      void discard (unsigned index) { discardPendingWindow (index); }
    } operations = { this, layout };
@@ -189,4 +267,27 @@ diff --git a/NativeUfs.cpp b/NativeUfs.cpp
 +  TB710FU_UFS_MARK("UFS root prepare done");
    IOFree (layout, sizeof (RootLayout));
    if (result.phase != UfsRootPhase::Complete) {
++    if (result.phase == UfsRootPhase::Prepare) TB710FU_UFS_MARK("UFS rp fail prepare");
++    else if (result.phase == UfsRootPhase::Identity) TB710FU_UFS_MARK("UFS rp fail identity");
++    else if (result.phase == UfsRootPhase::Schedule) TB710FU_UFS_MARK("UFS rp fail schedule");
++    else TB710FU_UFS_MARK("UFS rp fail other");
      gPending = 0;
+     gRootDiagnostic.result = result.phase == UfsRootPhase::Identity ? kIOReturnNotPrivileged :
+       result.phase == UfsRootPhase::Schedule ? kIOReturnNoResources : kIOReturnError;
+     IOLog ("NativeUfs: root preparation failed phase=%u window=%u; nothing published\n",
+            static_cast<unsigned> (result.phase), result.index);
++    TB710FU_UFS_MARK("UFS rp stop enter");
+     IOService::stop (provider);
++    TB710FU_UFS_MARK("UFS rp stop done");
+     rootDiagnosticFailure (result.phase == UfsRootPhase::Schedule ? "root publisher thread creation failed" :
+                           result.phase == UfsRootPhase::Identity ? "signed window identities rejected" :
+                           "root window preparation failed");
+-    return false;
+-  }
++    TB710FU_UFS_MARK("UFS rp diag done");
++    return false;
++  }
++  TB710FU_UFS_MARK("UFS root prep complete");
+   return true;
+ }
+ 
