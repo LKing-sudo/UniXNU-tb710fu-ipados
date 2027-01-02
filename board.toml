@@ -30,6 +30,7 @@ archives = [
   "build-tb710fu-a750.py",
   "build-libpthread-kernel.py",
   "build-tb710fu-cdc-log.py",
+  "build-tb710fu-stage.py",
   "build-tb710fu-ipados27-services.py",
   "build-tb710fu-otg.py",
   "build-tb710fu-input.py",

@@ -1,0 +1,222 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -1,4 +1,8 @@
+ #include <kern/boot_progress.h>
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++extern void tb710fu_stage_capture(const void *boot_args);
++extern void tb710fu_stage_mark(int stage, const char *text);
++#endif
+ /*
+  * Copyright (c) 2000-2021 Apple Inc. All rights reserved.
+  *
+@@ -571,6 +575,9 @@
+ bsd_init(void)
+ {
+ 	boot_progress_stage("bsd_init enter");
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(9, "S09 bsd_init entry");
++#endif
+ 	struct uthread *ut;
+ 	vnode_t init_rootvnode = NULLVP;
+ 	struct proc_ro_data kernproc_ro_data = {
+@@ -796,15 +803,27 @@
+ 	extern void tb710fu_cdc_start(void);
+ 	tb710fu_cdc_start();
+ #endif
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(10, "S10 cdc_start returned");
++#endif
+ 	bsd_init_kprintf("calling vfsinit\n");
+ 	vfsinit();
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(11, "S11 vfsinit returned");
++#endif
+ #if defined(XNU_TB710FU_SOURCE_STORAGE) && XNU_TB710FU_SOURCE_STORAGE
+ 	extern void native_source_storage_start(void);
+ 	native_source_storage_start();
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(12, "S12 source_storage returned");
++#endif
+ #endif
+ #if defined(XNU_TB710FU_IPADOS27_SERVICES) && XNU_TB710FU_IPADOS27_SERVICES
+ 	extern void native_tb710fu_ipados_services_start(void);
+ 	native_tb710fu_ipados_services_start();
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(13, "S13 ipados_services returned");
++#endif
+ #endif
+ #if DEVELOPMENT || DEBUG
+ 	native_apfs_load_probe();
+@@ -1021,6 +1040,9 @@
+ 
+ 	bsd_init_kprintf("calling inittodr\n");
+ 	inittodr(0);
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(14, "S14 inittodr returned");
++#endif
+ 
+ 	/* Mount the root file system. */
+ 	while (TRUE) {
+@@ -1028,6 +1050,9 @@
+ 
+ 		bsd_init_kprintf("calling setconf\n");
+ 		setconf();
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++		tb710fu_stage_mark(15, "S15 setconf returned");
++#endif
+ #if CONFIG_NETBOOT
+ 		netboot = (mountroot == netboot_mountroot);
+ #endif
+@@ -1036,6 +1061,9 @@
+ 		boot_progress_stage("vfs_mountroot enter");
+ 		if (0 == (err = vfs_mountroot())) {
+ 			boot_progress_stage("vfs_mountroot mounted; authentication pending");
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++			tb710fu_stage_mark(16, "S16 root mounted");
++#endif
+ 			break;
+ 		}
+ 		rootdevice[0] = '\0';
+@@ -1064,6 +1092,9 @@
+ 	if (VFS_ROOT(mountlist.tqh_first, &init_rootvnode, vfs_context_kernel())) {
+ 		panic("bsd_init: cannot find root vnode: %s", PE_boot_args());
+ 	}
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(17, "S17 VFS_ROOT returned");
++#endif
+ 	(void)vnode_ref(init_rootvnode);
+ 	(void)vnode_put(init_rootvnode);
+ 
+@@ -1223,6 +1254,9 @@
+ 
+ 	bsd_init_kprintf("calling bsd_utaskbootstrap\n");
+ 	bsd_utaskbootstrap();
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(18, "S18 utaskbootstrap returned");
++#endif
+ 
+ 	pal_kernel_announce();
+ 
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -1,4 +1,8 @@
+ #include <kern/boot_progress.h>
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++extern void tb710fu_stage_capture(const void *boot_args);
++extern void tb710fu_stage_mark(int stage, const char *text);
++#endif
+ /*
+  * Copyright (c) 2007-2024 Apple Inc. All rights reserved.
+  *
+@@ -357,6 +361,11 @@
+ 	DTEntry chosen = NULL;
+ 	unsigned int dt_entry_size = 0;
+ 
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_capture(args);
++	tb710fu_stage_mark(1, "S01 arm_init entry");
++#endif
++
+ 	arm_slide_rebase_and_sign_image();
+ 
+ 	arm_static_if_init(args);
+@@ -378,6 +387,9 @@
+ 
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
+ 	boot_progress_init();
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(2, "S02 PE_init_platform returned");
++#endif
+ 
+ #if __arm64__
+ 	configure_timer_apple_regs();
+@@ -582,7 +594,13 @@
+ 	pmap_first_pnum = (ppnum_t)atop(gDramBase);
+ 
+ 	boot_progress_stage("arm_vm_init enter");
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(3, "S03 arm_vm_init enter");
++#endif
+ 	arm_vm_init(xmaxmem, args);
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(4, "S04 arm_vm_init returned");
++#endif
+ 	boot_progress_stage("arm_vm_init returned");
+ 
+ 	if (debug_boot_arg) {
+@@ -638,7 +656,13 @@
+ 		(void)switch_to_serial_console(); /* Switch into serial mode from video console */
+ 		disableConsoleOutput = FALSE;     /* Allow printfs to happen */
+ 	}
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(5, "S05 PE_create_console enter");
++#endif
+ 	PE_create_console();
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(6, "S06 PE_create_console returned");
++#endif
+ 
+ 	/* setup console output */
+ 	PE_init_printf(FALSE);
+@@ -652,6 +676,9 @@
+ 	cpu_machine_idle_init(TRUE);
+ 
+ 	PE_init_platform(TRUE, &BootCpuData);
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(7, "S07 PE_init_platform(TRUE) returned");
++#endif
+ 
+ 	/* Initialize the debug infrastructure system-wide and on the local core. */
+ 	pe_arm_debug_init_early(&BootCpuData);
+@@ -701,6 +728,9 @@
+ 	 * against string vulnerabilities
+ 	 */
+ 	__stack_chk_guard &= ~(0xFFULL << 8);
++#if defined(XNU_TB710FU_STAGE) && XNU_TB710FU_STAGE
++	tb710fu_stage_mark(8, "S08 machine_startup enter");
++#endif
+ 	machine_startup(args);
+ }
+ 
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -472,6 +472,36 @@
+ 	.align 2
+ 	.globl EXT(start_first_cpu)
+ LEXT(start_first_cpu)
++
++	/* TB710FU diagnostic: paint the top 48 rows magenta as soon as the kernel
++	 * entry executes.  x0 still holds the physical boot_args pointer, the MMU
++	 * and caches are off, so the framebuffer is written through its physical
++	 * address.  Clobbers x9-x16 only (caller-saved; x0 is preserved). */
++	mov		x9, x0
++	cbz		x9, 971f
++	ldr		x10, [x9, #0x28]
++	ldr		x11, [x9, #0x38]
++	ldr		x12, [x9, #0x48]
++	cbz		x10, 971f
++	cbz		x11, 971f
++	cmp		x12, #48
++	b.lo		971f
++	mov		w16, #0x00FF
++	movk		w16, #0xFFFF, lsl #16
++	mov		x13, #48
++972:
++	mov		x14, x10
++	mov		x15, x11
++	lsr		x15, x15, #2
++	cbz		x15, 971f
++973:
++	str		w16, [x14], #4
++	subs		x15, x15, #1
++	b.ne		973b
++	add		x10, x10, x11
++	subs		x13, x13, #1
++	b.ne		972b
++971:
+ 
+ 	// Unlock the core for debugging
+ 	msr		OSLAR_EL1, xzr
