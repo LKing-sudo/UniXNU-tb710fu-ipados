@@ -227,7 +227,7 @@ static void pollJob(void)
     NSString *name = [job[@"name"] isKindOfClass:[NSString class]] ? job[@"name"] : @"App.ipa";
     name = name.lastPathComponent;
     if (name.length == 0) name = @"App.ipa";
-    NSString *destination = [TMP_DIR stringByAppendingPathComponent:
+    NSString *destination = [@TMP_DIR stringByAppendingPathComponent:
         [NSString stringWithFormat:@"%@-%@", jobId, name]];
     destination = [destination stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
     if (!downloadFile([NSURL URLWithString:addressString], destination, 900.0, &error)) {
@@ -236,7 +236,10 @@ static void pollJob(void)
         logline(@"job %@ download failed: %@", jobId, error.localizedDescription);
         return;
     }
-    NSString *expected = [job[@"sha256"] isKindOfClass:[NSString class]] ? job[@"sha256"].lowercaseString : nil;
+    NSString *expected = nil;
+    if ([job[@"sha256"] isKindOfClass:[NSString class]]) {
+        expected = [job[@"sha256"] lowercaseString];
+    }
     if (expected.length == 64) {
         NSString *actual = sha256File(destination);
         if (![actual isEqualToString:expected]) {
