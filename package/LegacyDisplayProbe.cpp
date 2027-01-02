@@ -755,9 +755,10 @@ __attribute__((noinline)) bool native_legacy_gop_mapping_observed(IOService *obj
     native_legacy_unit_scale_calls=native_legacy_unit_scale_calls+1;native_legacy_unit_scale_status=1;
     unsigned phase=0;PE_parse_boot_argn("offline-legacy-phase",&phase,sizeof(phase));
     PE_Video video={};
-    // The value is the UI scale: logical points = actual scanout pixels / scale (1..3). It changes
+    // The value is the UI scale: logical points = actual scanout pixels / scale (1..4; 4 = 640 dpi,
+    // the stock Android density of the 3200x2000 panel -> 800x500 logical points). It changes
     // only the published display-scale; the scanout copy still moves one actual pixel per pixel.
-    if(enabled<1 || enabled>3 || phase!=4 || unitScaleChosen || PE_current_console(&video) ||
+    if(enabled<1 || enabled>4 || phase!=4 || unitScaleChosen || PE_current_console(&video) ||
        video.v_width!=width || video.v_height!=height || video.v_rotate ||
        mapping->getPhysicalAddress()!=video.v_baseAddr)return false;
     // Explicit offline UI policy: `enabled` actual GOP scanout pixels per logical
