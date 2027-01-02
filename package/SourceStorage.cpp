@@ -32,7 +32,13 @@ namespace {
 const OSMetaClass *storageParent;
 IOService *storageDriver;
 uint32_t attempted;
+uint32_t ssStage = 20;
 }
+
+// Optional on-screen stage marker from libTb710fuStage.a (linked when the
+// XNU_TB710FU_STAGE build is selected). Weak so standalone archive builds and
+// host tests do not require it.
+extern "C" void tb710fu_stage_mark(int stage, const char *text) __attribute__((weak_import));
 
 // Synchronous boot-progress checkpoints for the UFS takeover path.
 //
@@ -44,6 +50,9 @@ uint32_t attempted;
 // on-screen scroll log. The refresh is synchronous because a halted path may
 #define TB710FU_SS_STEP(label)                                    \
     do {                                                          \
+        if (tb710fu_stage_mark) {                                 \
+            tb710fu_stage_mark((int)ssStage++, "SS " label);      \
+        }                                                         \
         printf("TB710FU SourceStorage: " label "\n");             \
     } while (0)
 
