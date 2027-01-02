@@ -1,0 +1,192 @@
+diff --git a/NativeUfs.cpp b/NativeUfs.cpp
+--- a/NativeUfs.cpp
++++ b/NativeUfs.cpp
+@@ -39,6 +39,12 @@
+ #include "RootDiagnostics.h"
+ #include "TransferPoll.h"
+ #include "SmmuTakeover.h"
++
++// On-screen diagnostic marks from libTb710fuStage.a (weak: absent in ordinary builds).
++extern "C" void tb710fu_stage_mark(int stage, const char *text) __attribute__((weak_import));
++static int tb710fu_ufs_mark_stage = 40;
++#define TB710FU_UFS_MARK(text) \
++  do { if (tb710fu_stage_mark) { tb710fu_stage_mark(tb710fu_ufs_mark_stage++, text); } } while (0)
+ 
+ static UfsRootDiagnostics gRootDiagnostic;
+ static bool gRootDiagnosticEnabled;
+@@ -1076,6 +1082,7 @@
+   if (gHost.ready) {
+     return true;
+   }
++  TB710FU_UFS_MARK("UFS hbu enter");
+   OSSharedPtr<IOMemoryMap> gccMap;
+   uintptr_t gcc = mapPhys (GCC_BASE + 0x77000, 0x1000, gccMap);
+   if (!gcc) {
+@@ -1090,6 +1097,7 @@
+     *why = "firmware UFS power/clock state";
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS gcc ok");
+   gRootDiagnostic.stage = "controller map";
+   gHost.hc = mapPhys (UFS_HC_BASE, UFS_HC_SIZE, gHost.hcMap);
+   if (!gHost.hc) {
+@@ -1102,6 +1110,7 @@
+     gRootDiagnostic.hcs = read32 (gHost.hc, 0x30);
+     gRootDiagnostic.hce = read32 (gHost.hc, 0x34);
+   }
++  TB710FU_UFS_MARK("UFS hc ok");
+   gRootDiagnostic.stage = "DMA allocation";
+   gHost.dma = IOBufferMemoryDescriptor::inTaskWithOptions (
+     kernel_task, static_cast<IOOptionBits> (kIODirectionInOut) | static_cast<IOOptionBits> (kIOMemoryPhysicallyContiguous) |
+@@ -1122,6 +1131,7 @@
+     *why = "DMA address/contiguity";
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS dma ok");
+   bzero (gHost.virt, kDmaBytes);
+   cacheCivac (gHost.virt, kDmaBytes);
+   gHost.smmu = mapPhys (0x15000000ULL, 0xd0000, gHost.smmuMap);
+@@ -1129,7 +1139,9 @@
+     *why = "apps SMMU map";
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS smmu ok");
+   if (!hostSnapshotOriginalQueue (why)) return false;
++  TB710FU_UFS_MARK("UFS snapshot ok");
+   UfsSmmuPlan smmuPlan = planUfsSmmu (0x60, gHost.phys, kDmaBytes,
+     [smmu = gHost.smmu](unsigned offset) { return read32 (smmu, offset); });
+   gRootDiagnostic.smmuId1 = read32 (gHost.smmu, 0x24);
+@@ -1139,9 +1151,11 @@
+     *why = smmuPlan.error;
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS plan ok");
+   uint32_t report[3] = { 0, 0, 0 };
+   gRootDiagnostic.stage = "SMMU and request list";
+   if (!hostStopQueue (why)) return false;
++  TB710FU_UFS_MARK("UFS stopq ok");
+   bool rollbackVerified = false;
+   const char *smmuFailure = configureUfsSmmuTransactional (smmuPlan,
+     [smmu = gHost.smmu](unsigned offset) { return read32 (smmu, offset); },
+@@ -1157,6 +1171,7 @@
+     *why = smmuFailure;
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS smmu cfg ok");
+   const unsigned smmuBank = smmuPlan.bank;
+   const unsigned smmuSlot = smmuPlan.slot;
+   gHost.cb = gHost.smmu + (smmuPlan.pages + smmuBank) * 4096;
+@@ -1256,6 +1271,7 @@
+   PE_parse_boot_argn ("sheng-dpu", &dpu, sizeof (dpu));
+   PE_parse_boot_argn ("sheng-dpu-scanout", &scanout, sizeof (scanout));
+   PE_parse_boot_argn ("tb710fu-dpu-scanout", &tbScanout, sizeof (tbScanout));
++  TB710FU_UFS_MARK("UFS dpu enter");
+   if (dpu >= 2 || scanout || tbScanout) {
+     const uintptr_t s = gHost.smmu;
+     const uint32_t idr0 = read32 (s, 0x20), idr1 = read32 (s, 0x24);
+@@ -1297,11 +1313,14 @@
+     // "direct refused ... armed=0 dpu_state=00000000".
+     if ((scanout || tbScanout) && found != 0xffffffffU && bank < banks && ((native_ufs_dpu_smmu[6] >> 16) & 3) == 0 && !(native_ufs_dpu_smmu[9] & 1) &&
+         ((native_ufs_dpu_smmu[7] >> 16) & 3) == 1) {
++      TB710FU_UFS_MARK("UFS dpu enable enter");
+       dpuEnable (s, s + (pages + bank) * 4096, bank, native_ufs_dpu_smmu[9]);
++      TB710FU_UFS_MARK("UFS dpu enable done");
+     } else if (scanout || tbScanout) {
+       native_ufs_dpu_state = 0xdead0001U;
+     }
+   }
++  TB710FU_UFS_MARK("UFS dpu done");
+   uint32_t idr1 = read32 (gHost.smmu, 0x24);
+   gHost.cb = gHost.smmu + ((1U << (((idr1 >> 28) & 7) + 1)) + (report[0] >> 16)) * 4096;
+   if (gRootDiagnosticEnabled) {
+@@ -1325,6 +1344,7 @@
+       panic ("NATIVE_UFS replacement queue rollback could not resume firmware: %s", recoveryWhy);
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS startq ok");
+   gRootDiagnostic.stage = "NOP OUT";
+   // NOP OUT proves the transport before touching the SCSI layer.
+   if (hostNop () != kIOReturnSuccess) {
+@@ -1332,6 +1352,7 @@
+     *why = "NOP OUT";
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS nop ok");
+   uint32_t power = 0;
+   gRootDiagnostic.stage = "power mode query";
+   if (hostQueryRead (0x03, 0x02, &power) != kIOReturnSuccess) {
+@@ -1339,6 +1360,7 @@
+     *why = "power mode query";
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS power ok");
+   gRootDiagnostic.power = power;
+   if ((power & 0xff) != 0x11) {
+     gRootDiagnostic.stage = "device wake";
+@@ -1352,12 +1374,14 @@
+     }
+     hostSpinUs (50000);
+   }
++  TB710FU_UFS_MARK("UFS wake done");
+   gRootDiagnostic.stage = "LUN ready";
+   for (unsigned attempt = 0; attempt < 20; attempt++) {
+     uint8_t tur[6] = { 0, 0, 0, 0, 0, 0 };
+     uint32_t scsi = 0;
+     if (hostScsi (0, tur, 6, false, 0, 200000, &scsi) == kIOReturnSuccess) {
+       gHost.ready = true;
++      TB710FU_UFS_MARK("UFS lun ok");
+       return true;
+     }
+     if (gHost.poisoned) break;
+@@ -2437,6 +2461,7 @@
+     return true;
+   }
+   if (rootMode && !probe) {
++    TB710FU_UFS_MARK("UFS start enter");
+     return startRoot (provider);
+   }
+   return false;
+@@ -2446,12 +2471,14 @@
+ bool NativeUfs::startRoot (IOService *provider)
+ {
+   const char *why = "";
++  TB710FU_UFS_MARK("UFS root enter");
+   native_ufs_root_step = 1;
+   if (!hostBringUp (&why)) {
+     rootDiagnosticFailure (why);
+     IOLog ("NativeUfs: root bring-up failed: %s\n", why);
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS root hbu done");
+   native_ufs_root_step = 2;
+   RootLayout *layout = static_cast<RootLayout *> (IOMalloc (sizeof (RootLayout)));
+   if (!layout || !findRootLayout (layout, &why)) {
+@@ -2482,14 +2509,18 @@
+   }
+   unsigned rootDelayMs = 1000;
+   PE_parse_boot_argn ("native-ufs-root-delay", &rootDelayMs, sizeof (rootDelayMs));
++  TB710FU_UFS_MARK("UFS root manifest ok");
+   if (rootDelayMs) {
++    TB710FU_UFS_MARK("UFS root sleep enter");
+     IOSleep (rootDelayMs);
+   }
++  TB710FU_UFS_MARK("UFS root sleep done");
+   if (!IOService::start (provider)) {
+     rootDiagnosticFailure ("root IOService start failed");
+     IOFree (layout, sizeof (RootLayout));
+     return false;
+   }
++  TB710FU_UFS_MARK("UFS root super ok");
+   // Prepare all windows or publish none. Diagnostics never decide policy.
+   gPending = 0;
+   gPendingProvider = this;
+@@ -2544,7 +2575,9 @@
+     }
+     void discard (unsigned index) { discardPendingWindow (index); }
+   } operations = { this, layout };
++  TB710FU_UFS_MARK("UFS root prepare enter");
+   UfsRootPublicationResult result = ufsPrepareRootWindows (operations, layout->windows);
++  TB710FU_UFS_MARK("UFS root prepare done");
+   IOFree (layout, sizeof (RootLayout));
+   if (result.phase != UfsRootPhase::Complete) {
+     gPending = 0;
